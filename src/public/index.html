@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pinyin to Speech</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem;
+            background: #f9fafb;
+            color: #1f2937;
+        }
+        h1 { text-align: center; color: #111827; }
+        .container {
+            background: white;
+            padding: 2rem;
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        textarea {
+            width: 100%;
+            height: 100px;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border: 1px solid #d1d5db;
+            border-radius: 0.5rem;
+            font-size: 1.1rem;
+            font-family: monospace;
+        }
+        button {
+            background: #2563eb;
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border: none;
+            border-radius: 0.5rem;
+            font-size: 1rem;
+            cursor: pointer;
+            width: 100%;
+            transition: background 0.2s;
+        }
+        button:hover { background: #1d4ed8; }
+        button:disabled { background: #9ca3af; }
+        .result {
+            margin-top: 2rem;
+            padding: 1rem;
+            border-top: 1px solid #e5e7eb;
+            display: none;
+        }
+        .result.visible { display: block; }
+        .pinyin-display {
+            font-size: 1.5rem;
+            text-align: center;
+            margin-bottom: 1rem;
+            color: #4b5563;
+        }
+        .hanzi-display {
+            font-size: 2.5rem;
+            text-align: center;
+            color: #111827;
+            font-weight: bold;
+            margin-bottom: 0.5rem;
+        }
+        .audio-controls {
+            display: flex;
+            justify-content: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🇨🇳 Pinyin to Speech</h1>
+        <p>Enter pinyin with numbers (e.g., <code>ni3 hao3</code>)</p>
+        <textarea id="input" placeholder="Type here... (e.g. wo3 xi3 huan1)"></textarea>
+        <button id="convertBtn">Convert & Listen</button>
+        
+        <div id="result" class="result">
+            <div id="hanziDisplay" class="hanzi-display"></div>
+            <div id="pinyinDisplay" class="pinyin-display"></div>
+            <div class="audio-controls">
+                <audio id="audioPlayer" controls></audio>
+                <div id="fallbackMsg" style="display:none; color: #d97706; font-size: 0.9rem; margin-top: 0.5rem;">Using Browser Voice</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const input = document.getElementById('input');
+        const convertBtn = document.getElementById('convertBtn');
+        const resultDiv = document.getElementById('result');
+        const pinyinDisplay = document.getElementById('pinyinDisplay');
+        const hanziDisplay = document.getElementById('hanziDisplay');
+        const audioPlayer = document.getElementById('audioPlayer');
+        const fallbackMsg = document.getElementById('fallbackMsg');
+        
+        let fallbackHandled = false;
+
+        convertBtn.addEventListener('click', async () => {
+            const text = input.value.trim();
+            if (!text) return;
+
+            convertBtn.disabled = true;
+            convertBtn.textContent = 'Converting...';
+            fallbackMsg.style.display = 'none';
+            audioPlayer.style.display = 'block';
+            
+            // Reset state for new request
+            fallbackHandled = false;
+            window.speechSynthesis.cancel();
+
+            try {
+                const res = await fetch('/api/process', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text })
+                });
+                const data = await res.json();
+
+                pinyinDisplay.textContent = data.pinyin;
+                hanziDisplay.textContent = data.hanzi || "---";
+                
+                if (data.audio) {
+                    audioPlayer.src = data.audio;
+                    
+                    // Try to play. If it fails (404 or network error), fall back to browser TTS
+                    const playPromise = audioPlayer.play();
+                    if (playPromise !== undefined) {
+                        playPromise.catch(error => {
+                            console.warn("Audio playback failed, checking fallback:", error);
+                            useBrowserTTS(data.hanzi || data.pinyin);
+                        });
+                    }
+                } else {
+                    useBrowserTTS(data.hanzi || data.pinyin);
+                }
+
+                resultDiv.classList.add('visible');
+
+            } catch (err) {
+                alert('Error processing request');
+                console.error(err);
+            } finally {
+                convertBtn.disabled = false;
+                convertBtn.textContent = 'Convert & Listen';
+            }
+        });
+
+        audioPlayer.addEventListener('error', (e) => {
+             console.warn("Audio source error, trying fallback");
+             // We need the current hanzi/pinyin context, retrieving from DOM
+             const text = hanziDisplay.textContent !== "---" ? hanziDisplay.textContent : pinyinDisplay.textContent;
+             useBrowserTTS(text);
+        });
+
+        function useBrowserTTS(text) {
+            if (!text) return;
+            if (fallbackHandled) return; // Prevent double speaking
+            
+            fallbackHandled = true;
+            audioPlayer.style.display = 'none';
+            fallbackMsg.style.display = 'block';
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-CN';
+
+            // Attempt to find a better voice
+            const voices = window.speechSynthesis.getVoices();
+            // Prioritize Google's Chinese voice, then any zh-CN, then any zh
+            const zhVoice = voices.find(v => v.lang === 'zh-CN' && v.name.includes('Google')) 
+                         || voices.find(v => v.lang === 'zh-CN')
+                         || voices.find(v => v.lang.startsWith('zh'));
+
+            if (zhVoice) {
+                utterance.voice = zhVoice;
+                console.log("Using voice:", zhVoice.name);
+            }
+
+            window.speechSynthesis.cancel(); // Cancel any ongoing speech
+            window.speechSynthesis.speak(utterance);
+        }
+        
+        // Ensure voices are loaded (some browsers load async)
+        window.speechSynthesis.onvoiceschanged = () => {
+            console.log("Voices loaded:", window.speechSynthesis.getVoices().length);
+        };
+    </script>
+</body>
+</html>
