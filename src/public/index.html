@@ -76,7 +76,7 @@
     <div class="container">
         <h1>🇨🇳 Pinyin to Speech</h1>
         <p>Enter pinyin with numbers (e.g., <code>ni3 hao3</code>)</p>
-        <textarea id="input" placeholder="Type here... (e.g. wo3 xi3 huan1)"></textarea>
+        <textarea id="input" placeholder="Type here... (e.g. wo3 xi3 huan1)" autofocus></textarea>
         <button id="convertBtn">Convert & Listen</button>
         
         <div id="result" class="result">
@@ -99,6 +99,14 @@
         const fallbackMsg = document.getElementById('fallbackMsg');
         
         let fallbackHandled = false;
+
+        // Cmd/Ctrl + Enter to submit
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault(); // Prevent new line
+                convertBtn.click();
+            }
+        });
 
         convertBtn.addEventListener('click', async () => {
             const text = input.value.trim();
