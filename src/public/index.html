@@ -25,7 +25,7 @@
         }
         textarea {
             width: 100%;
-            height: 100px;
+            height: 150px;
             padding: 1rem;
             margin-bottom: 1rem;
             border: 1px solid #d1d5db;
@@ -43,67 +43,70 @@
             cursor: pointer;
             width: 100%;
             transition: background 0.2s;
+            margin-bottom: 1rem;
         }
         button:hover { background: #1d4ed8; }
         button:disabled { background: #9ca3af; }
-        .result {
+        
+        .segments-container {
             margin-top: 2rem;
-            padding: 1rem;
             border-top: 1px solid #e5e7eb;
-            display: none;
+            padding-top: 1rem;
         }
-        .result.visible { display: block; }
-        .pinyin-display {
-            font-size: 1.5rem;
-            text-align: center;
+        
+        .segment-card {
+            background: #f3f4f6;
+            padding: 1rem;
             margin-bottom: 1rem;
-            color: #4b5563;
+            border-radius: 0.5rem;
+            border-left: 4px solid #d1d5db;
+            transition: all 0.3s ease;
         }
+        .segment-card.active {
+            background: #e0f2fe;
+            border-left-color: #0284c7;
+            transform: scale(1.02);
+        }
+        
         .hanzi-display {
-            font-size: 2.5rem;
-            text-align: center;
+            font-size: 2rem;
             color: #111827;
             font-weight: bold;
-            margin-bottom: 0.5rem;
         }
-        .audio-controls {
-            display: flex;
-            justify-content: center;
+        .pinyin-display {
+            font-size: 1.2rem;
+            color: #4b5563;
+        }
+        .status-icon {
+            float: right;
+            color: #9ca3af;
+        }
+        .active .status-icon {
+            color: #0284c7;
         }
     </style>
 </head>
 <body>
     <div class="container">
         <h1>🇨🇳 Pinyin to Speech</h1>
-        <p>Enter pinyin with numbers (e.g., <code>ni3 hao3</code>)</p>
-        <textarea id="input" placeholder="Type here... (e.g. wo3 xi3 huan1)" autofocus></textarea>
+        <p>Enter pinyin with numbers (one sentence per line)</p>
+        <textarea id="input" placeholder="ni3 hao3&#10;wo3 xi3 huan1 bing1 qi2 lin2" autofocus></textarea>
         <button id="convertBtn">Convert & Listen</button>
-        
-        <div id="result" class="result">
-            <div id="hanziDisplay" class="hanzi-display"></div>
-            <div id="pinyinDisplay" class="pinyin-display"></div>
-            <div class="audio-controls">
-                <audio id="audioPlayer" controls></audio>
-                <div id="fallbackMsg" style="display:none; color: #d97706; font-size: 0.9rem; margin-top: 0.5rem;">Using Browser Voice</div>
-            </div>
-        </div>
+        <div id="segmentsContainer" class="segments-container"></div>
     </div>
 
     <script>
         const input = document.getElementById('input');
         const convertBtn = document.getElementById('convertBtn');
-        const resultDiv = document.getElementById('result');
-        const pinyinDisplay = document.getElementById('pinyinDisplay');
-        const hanziDisplay = document.getElementById('hanziDisplay');
-        const audioPlayer = document.getElementById('audioPlayer');
-        const fallbackMsg = document.getElementById('fallbackMsg');
+        const segmentsContainer = document.getElementById('segmentsContainer');
         
-        let fallbackHandled = false;
+        let currentAudio = null;
+        let isPlaying = false;
 
         // Cmd/Ctrl + Enter to submit
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault(); // Prevent new line
+                e.preventDefault(); 
                 convertBtn.click();
             }
         });
@@ -112,14 +115,12 @@
             const text = input.value.trim();
             if (!text) return;
 
+            // Stop any previous playback
+            stopPlayback();
+
             convertBtn.disabled = true;
-            convertBtn.textContent = 'Converting...';
-            fallbackMsg.style.display = 'none';
-            audioPlayer.style.display = 'block';
-            
-            // Reset state for new request
-            fallbackHandled = false;
-            window.speechSynthesis.cancel();
+            convertBtn.textContent = 'Processing...';
+            segmentsContainer.innerHTML = '';
 
             try {
                 const res = await fetch('/api/process', {
@@ -127,27 +128,12 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ text })
                 });
-                const data = await res.json();
+                const data = await res.json(); // { segments: [...] }
 
-                pinyinDisplay.textContent = data.pinyin;
-                hanziDisplay.textContent = data.hanzi || "---";
-                
-                if (data.audio) {
-                    audioPlayer.src = data.audio;
-                    
-                    // Try to play. If it fails (404 or network error), fall back to browser TTS
-                    const playPromise = audioPlayer.play();
-                    if (playPromise !== undefined) {
-                        playPromise.catch(error => {
-                            console.warn("Audio playback failed, checking fallback:", error);
-                            useBrowserTTS(data.hanzi || data.pinyin);
-                        });
-                    }
-                } else {
-                    useBrowserTTS(data.hanzi || data.pinyin);
+                if (data.segments && data.segments.length > 0) {
+                    renderSegments(data.segments);
+                    await playSequence(data.segments);
                 }
-
-                resultDiv.classList.add('visible');
 
             } catch (err) {
                 alert('Error processing request');
@@ -158,44 +144,129 @@
             }
         });
 
-        audioPlayer.addEventListener('error', (e) => {
-             console.warn("Audio source error, trying fallback");
-             // We need the current hanzi/pinyin context, retrieving from DOM
-             const text = hanziDisplay.textContent !== "---" ? hanziDisplay.textContent : pinyinDisplay.textContent;
-             useBrowserTTS(text);
-        });
+        function stopPlayback() {
+            if (currentAudio) {
+                currentAudio.pause();
+                currentAudio = null;
+            }
+            window.speechSynthesis.cancel();
+            isPlaying = false;
+        }
 
-        function useBrowserTTS(text) {
-            if (!text) return;
-            if (fallbackHandled) return; // Prevent double speaking
+        function renderSegments(segments) {
+            segmentsContainer.innerHTML = segments.map((seg, index) => `
+                <div class="segment-card" id="card-${index}">
+                    <div class="status-icon" id="icon-${index}">waiting...</div>
+                    <div class="hanzi-display">${seg.hanzi || "---"}</div>
+                    <div class="pinyin-display">${seg.pinyin}</div>
+                </div>
+            `).join('');
+        }
+
+        async function playSequence(segments) {
+            isPlaying = true;
+            for (let i = 0; i < segments.length; i++) {
+                if (!isPlaying) break;
+                
+                // Highlight Card
+                highlightCard(i);
+                
+                const seg = segments[i];
+                try {
+                    await playSegment(seg);
+                } catch (e) {
+                    console.warn("Playback error for segment", i, e);
+                }
+
+                // Pause between lines (300ms)
+                if (i < segments.length - 1 && isPlaying) {
+                    await new Promise(r => setTimeout(r, 300));
+                }
+            }
             
-            fallbackHandled = true;
-            audioPlayer.style.display = 'none';
-            fallbackMsg.style.display = 'block';
-            
+            if (isPlaying) {
+                // Clear highlights after finishing
+                document.querySelectorAll('.segment-card').forEach(el => el.classList.remove('active'));
+                document.querySelectorAll('.status-icon').forEach(el => el.textContent = 'done');
+            }
+            isPlaying = false;
+        }
+
+        function highlightCard(index) {
+            document.querySelectorAll('.segment-card').forEach(el => el.classList.remove('active'));
+            const card = document.getElementById(`card-${index}`);
+            const icon = document.getElementById(`icon-${index}`);
+            if (card) {
+                card.classList.add('active');
+                card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            if (icon) icon.textContent = 'playing 🔊';
+        }
+
+        function playSegment(seg) {
+            return new Promise((resolve) => {
+                let resolved = false;
+                const finish = () => {
+                    if (!resolved) {
+                        resolved = true;
+                        resolve();
+                    }
+                };
+
+                // Priority 1: Google TTS URL
+                if (seg.audio) {
+                    currentAudio = new Audio(seg.audio);
+                    let hasFallback = false;
+
+                    const doFallback = () => {
+                        if (hasFallback) return;
+                        hasFallback = true;
+                        console.warn("Audio fallback triggered");
+                        playBrowserTTS(seg, finish);
+                    };
+
+                    currentAudio.onended = finish;
+                    currentAudio.onerror = doFallback;
+                    
+                    currentAudio.play().catch(e => {
+                        console.warn("Audio play blocked/failed", e);
+                        doFallback();
+                    });
+                } else {
+                    playBrowserTTS(seg, finish);
+                }
+            });
+        }
+
+        function playBrowserTTS(seg, onComplete) {
+            const text = seg.hanzi || seg.pinyin;
+            if (!text) {
+                onComplete();
+                return;
+            }
+
             const utterance = new SpeechSynthesisUtterance(text);
             utterance.lang = 'zh-CN';
-
-            // Attempt to find a better voice
+            
+            // Find best voice
             const voices = window.speechSynthesis.getVoices();
-            // Prioritize Google's Chinese voice, then any zh-CN, then any zh
             const zhVoice = voices.find(v => v.lang === 'zh-CN' && v.name.includes('Google')) 
                          || voices.find(v => v.lang === 'zh-CN')
                          || voices.find(v => v.lang.startsWith('zh'));
+            
+            if (zhVoice) utterance.voice = zhVoice;
 
-            if (zhVoice) {
-                utterance.voice = zhVoice;
-                console.log("Using voice:", zhVoice.name);
-            }
+            utterance.onend = () => onComplete();
+            utterance.onerror = (e) => {
+                console.error("Browser TTS Error", e);
+                onComplete();
+            };
 
-            window.speechSynthesis.cancel(); // Cancel any ongoing speech
             window.speechSynthesis.speak(utterance);
         }
         
-        // Ensure voices are loaded (some browsers load async)
-        window.speechSynthesis.onvoiceschanged = () => {
-            console.log("Voices loaded:", window.speechSynthesis.getVoices().length);
-        };
+        // Load voices
+        window.speechSynthesis.onvoiceschanged = () => {};
     </script>
 </body>
 </html>

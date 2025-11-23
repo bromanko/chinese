@@ -28,34 +28,40 @@ async function pinyinToHanzi(pinyin: string): Promise<string> {
 // API Route
 app.post('/api/process', async (c) => {
   const body = await c.req.json();
-  const text = body.text || "";
+  const rawText = body.text || "";
   
-  // 1. Convert to accented pinyin (e.g., ni3 -> nǐ)
-  const accentedPinyin = convertToneNumbersToMarks(text);
+  // Split by newlines and filter empty lines
+  const lines = rawText.split('\n').map((l: string) => l.trim()).filter((l: string) => l.length > 0);
 
-  // 2. Get Hanzi (Best Guess)
-  const hanzi = await pinyinToHanzi(text);
+  const segments = await Promise.all(lines.map(async (line: string) => {
+      // 1. Convert to accented pinyin
+      const accentedPinyin = convertToneNumbersToMarks(line);
 
-  // 3. Generate Audio URL (Prefer Hanzi if available, else Pinyin)
-  // Using a possibly blocked host, but client-side fallback handles failures.
-  const textForAudio = hanzi || accentedPinyin;
-  
-  let audioUrl = '';
-  try {
-      audioUrl = getAudioUrl(textForAudio, {
-        lang: 'zh-CN',
-        slow: false,
-        host: 'https://translate.google.com',
-      });
-  } catch (e) {
-      console.error("TTS Error", e);
-  }
+      // 2. Get Hanzi
+      const hanzi = await pinyinToHanzi(line);
 
-  return c.json({
-    pinyin: accentedPinyin,
-    hanzi: hanzi,
-    audio: audioUrl
-  });
+      // 3. Generate Audio URL
+      const textForAudio = hanzi || accentedPinyin;
+      let audioUrl = '';
+      try {
+          audioUrl = getAudioUrl(textForAudio, {
+            lang: 'zh-CN',
+            slow: false,
+            host: 'https://translate.google.com',
+          });
+      } catch (e) {
+          console.error("TTS Error", e);
+      }
+
+      return {
+          original: line,
+          pinyin: accentedPinyin,
+          hanzi: hanzi,
+          audio: audioUrl
+      };
+  }));
+
+  return c.json({ segments });
 });
 
 // Serve frontend
