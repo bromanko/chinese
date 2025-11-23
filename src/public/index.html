@@ -75,6 +75,12 @@
         .pinyin-display {
             font-size: 1.1rem;
             color: #6b7280;
+            margin-bottom: 0.25rem;
+        }
+        .original-pinyin-display {
+            font-size: 0.9rem;
+            color: #9ca3af;
+            font-family: monospace;
         }
         .card-controls {
             display: flex;
@@ -195,6 +201,7 @@
                     <div class="card-content">
                         <div class="hanzi-display">${seg.hanzi || "---"}</div>
                         <div class="pinyin-display">${seg.pinyin}</div>
+                        <div class="original-pinyin-display">${seg.original}</div>
                     </div>
                     <div class="card-controls">
                         <div class="status-icon" id="icon-${index}"></div>
