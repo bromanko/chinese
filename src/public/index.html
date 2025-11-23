@@ -45,44 +45,75 @@
             transition: background 0.2s;
             margin-bottom: 1rem;
         }
-        button:hover { background: #1d4ed8; }
-        button:disabled { background: #9ca3af; }
-        
-        .segments-container {
-            margin-top: 2rem;
-            border-top: 1px solid #e5e7eb;
-            padding-top: 1rem;
-        }
-        
         .segment-card {
-            background: #f3f4f6;
-            padding: 1rem;
+            background: #fff;
+            padding: 1.5rem;
             margin-bottom: 1rem;
-            border-radius: 0.5rem;
-            border-left: 4px solid #d1d5db;
-            transition: all 0.3s ease;
+            border-radius: 0.75rem;
+            border: 1px solid #e5e7eb;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            transition: all 0.2s ease;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
         }
         .segment-card.active {
-            background: #e0f2fe;
-            border-left-color: #0284c7;
-            transform: scale(1.02);
+            background: #eff6ff;
+            border-color: #3b82f6;
+            box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.1);
+            transform: translateY(-1px);
         }
-        
+        .card-content {
+            flex-grow: 1;
+        }
         .hanzi-display {
-            font-size: 2rem;
+            font-size: 1.75rem;
             color: #111827;
-            font-weight: bold;
+            font-weight: 600;
+            margin-bottom: 0.25rem;
         }
         .pinyin-display {
-            font-size: 1.2rem;
-            color: #4b5563;
+            font-size: 1.1rem;
+            color: #6b7280;
+        }
+        .card-controls {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
         }
         .status-icon {
-            float: right;
-            color: #9ca3af;
+            color: #10b981;
+            font-size: 0.9rem;
+            font-weight: 500;
+            min-width: 60px;
+            text-align: right;
         }
-        .active .status-icon {
-            color: #0284c7;
+        .play-btn {
+            background: #fff;
+            color: #4b5563;
+            border: 1px solid #d1d5db;
+            padding: 0.5rem;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            float: none;
+            margin: 0;
+        }
+        .play-btn:hover {
+            background: #f3f4f6;
+            border-color: #9ca3af;
+            color: #111827;
+        }
+        .play-btn svg {
+            width: 20px;
+            height: 20px;
+            fill: currentColor;
+            margin-left: 2px; /* Visual centering adjustment for play icon */
         }
     </style>
 </head>
@@ -102,6 +133,7 @@
         
         let currentAudio = null;
         let isPlaying = false;
+        let currentSegments = [];
 
         // Cmd/Ctrl + Enter to submit
         input.addEventListener('keydown', (e) => {
@@ -131,6 +163,7 @@
                 const data = await res.json(); // { segments: [...] }
 
                 if (data.segments && data.segments.length > 0) {
+                    currentSegments = data.segments;
                     renderSegments(data.segments);
                     await playSequence(data.segments);
                 }
@@ -151,35 +184,67 @@
             }
             window.speechSynthesis.cancel();
             isPlaying = false;
+            // Reset UI
+            document.querySelectorAll('.segment-card').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.status-icon').forEach(el => el.textContent = '');
         }
 
         function renderSegments(segments) {
             segmentsContainer.innerHTML = segments.map((seg, index) => `
                 <div class="segment-card" id="card-${index}">
-                    <div class="status-icon" id="icon-${index}">waiting...</div>
-                    <div class="hanzi-display">${seg.hanzi || "---"}</div>
-                    <div class="pinyin-display">${seg.pinyin}</div>
+                    <div class="card-content">
+                        <div class="hanzi-display">${seg.hanzi || "---"}</div>
+                        <div class="pinyin-display">${seg.pinyin}</div>
+                    </div>
+                    <div class="card-controls">
+                        <div class="status-icon" id="icon-${index}"></div>
+                        <button class="play-btn" onclick="playSingle(${index})" title="Play">
+                            <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                        </button>
+                    </div>
                 </div>
             `).join('');
         }
 
+        async function playSingle(index) {
+            stopPlayback();
+            const seg = currentSegments[index];
+            if (!seg) return;
+
+            highlightCard(index);
+            document.getElementById(`icon-${index}`).textContent = 'playing 🔊';
+            
+            try {
+                await playSegment(seg);
+            } catch (e) {
+                 console.warn("Playback error", e);
+            }
+            
+            document.getElementById(`icon-${index}`).textContent = '';
+            document.getElementById(`card-${index}`).classList.remove('active');
+        }
+
         async function playSequence(segments) {
             isPlaying = true;
-            for (let i = 0; i < segments.length; i++) {
+            for (let index = 0; index < segments.length; index++) {
                 if (!isPlaying) break;
                 
                 // Highlight Card
-                highlightCard(i);
+                highlightCard(index);
+                document.getElementById(`icon-${index}`).textContent = 'playing 🔊';
                 
-                const seg = segments[i];
+                const seg = segments[index];
                 try {
                     await playSegment(seg);
                 } catch (e) {
-                    console.warn("Playback error for segment", i, e);
+                    console.warn("Playback error for segment", index, e);
                 }
+                
+                // Mark done if still going
+                if (isPlaying) document.getElementById(`icon-${index}`).textContent = 'done';
 
                 // Pause between lines (300ms)
-                if (i < segments.length - 1 && isPlaying) {
+                if (index < segments.length - 1 && isPlaying) {
                     await new Promise(r => setTimeout(r, 300));
                 }
             }
@@ -187,7 +252,6 @@
             if (isPlaying) {
                 // Clear highlights after finishing
                 document.querySelectorAll('.segment-card').forEach(el => el.classList.remove('active'));
-                document.querySelectorAll('.status-icon').forEach(el => el.textContent = 'done');
             }
             isPlaying = false;
         }
@@ -195,12 +259,10 @@
         function highlightCard(index) {
             document.querySelectorAll('.segment-card').forEach(el => el.classList.remove('active'));
             const card = document.getElementById(`card-${index}`);
-            const icon = document.getElementById(`icon-${index}`);
             if (card) {
                 card.classList.add('active');
                 card.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
-            if (icon) icon.textContent = 'playing 🔊';
         }
 
         function playSegment(seg) {
