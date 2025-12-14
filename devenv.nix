@@ -2,8 +2,9 @@
 
 {
   # https://devenv.sh/packages/
-  packages = [ 
+  packages = [
     pkgs.git
+    (pkgs.callPackage ./nix/render-cli.nix {})
   ];
 
   # https://devenv.sh/languages/
