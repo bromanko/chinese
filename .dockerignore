@@ -1,0 +1,13 @@
+node_modules
+.git
+.jj
+.devenv
+.devenv.flake.nix
+devenv.nix
+devenv.yaml
+.envrc
+README.md
+CLAUDE.md
+PLAN.md
+*.log
+.DS_Store
